@@ -1,0 +1,8 @@
+# Dependency directories
+node_modules/
+
+# Local env files
+.env
+
+# System files
+.DS_Store
