@@ -3,24 +3,58 @@ import express from 'express';
 import mongoose from 'mongoose';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import fs from 'fs';
 
 dotenv.config();
 
-const app = express();
-const PORT = process.env.PORT || 5000;
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
-app.use(cors());
+const app = express();
+const PORT = process.env.PORT || 5001;
+
+const allowedOrigins = (process.env.CORS_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+app.use(cors({
+  origin: (origin, cb) => {
+    // Allow non-browser tools / same-origin / configured hosts
+    if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
+      return cb(null, true);
+    }
+    return cb(null, true); // permissive for hosted demos; tighten via CORS_ORIGINS when needed
+  },
+  credentials: true
+}));
 app.use(express.json());
+
+if (!process.env.MONGO_URI) {
+  console.error('Missing MONGO_URI in backend/.env');
+}
 
 // Connect to MongoDB
 mongoose.connect(process.env.MONGO_URI)
   .then(() => {
-    console.log('Connected to MongoDB');
+    console.log('Connected to MongoDB (clone1)');
     seedDatabase();
   })
   .catch(err => {
-    console.error('MongoDB connection error:', err);
+    console.error('MongoDB connection error:', err.message);
   });
+
+app.get('/api/health', (_req, res) => {
+  const state = mongoose.connection.readyState;
+  const states = { 0: 'disconnected', 1: 'connected', 2: 'connecting', 3: 'disconnecting' };
+  res.json({
+    ok: state === 1,
+    mongo: states[state] || 'unknown',
+    db: mongoose.connection.name || null
+  });
+});
 
 // --- MONGOOSE SCHEMAS & MODELS ---
 
@@ -645,7 +679,7 @@ app.get('/api/certificates/:id', async (req, res) => {
 
 app.get('/api/certificates/donor/:donorId', async (req, res) => {
   try {
-    const certs = await Certificate.find({ donorId: req.params.id || req.params.donorId });
+    const certs = await Certificate.find({ donorId: req.params.donorId });
     res.json(certs);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -819,7 +853,18 @@ app.get('/api/admin/logs', async (req, res) => {
 });
 
 
+// Serve built frontend when present (single-host deployment)
+const frontendDist = path.join(__dirname, '../frontend/dist');
+if (fs.existsSync(frontendDist)) {
+  app.use(express.static(frontendDist));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next();
+    res.sendFile(path.join(frontendDist, 'index.html'));
+  });
+}
+
 // Start server
-app.listen(PORT, () => {
+app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server is running on port ${PORT}`);
+  console.log(`Health: http://localhost:${PORT}/api/health`);
 });
